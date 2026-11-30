@@ -1,0 +1,1114 @@
+(function () {
+  "use strict";
+
+  var state = {
+    notes: [],
+    folders: [],
+    tags: [],
+    vault: "",
+    current: null,
+    props: {},
+    dirty: false,
+    view: localStorage.getItem("notes.view") || "preview",
+    filterTag: null,
+    query: "",
+    saveTimer: null,
+    previewTimer: null,
+    dragPath: null
+  };
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function escAttr(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function escRe(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  async function request(url, options) {
+    if (window.Store) return window.Store.request(url, options);
+    var res = await fetch(url, options);
+    var data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+      data = null;
+    }
+    if (!res.ok) throw new Error((data && data.error) || "Ошибка " + res.status);
+    return data;
+  }
+
+  function apiGet(path) {
+    return request(path);
+  }
+
+  function apiPost(path, body) {
+    return request(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    });
+  }
+
+  function setStatus(text, tone) {
+    var node = $("status");
+    if (!node) return;
+    node.textContent = text;
+    node.className = "status" + (tone ? " " + tone : "");
+  }
+
+  function updateCounts() {
+    var text = $("editor").value || "";
+    var words = text.trim() ? text.trim().split(/\s+/).length : 0;
+    var wordsNode = $("sb-words");
+    var charsNode = $("sb-chars");
+    if (wordsNode) wordsNode.textContent = "слов: " + words;
+    if (charsNode) charsNode.textContent = "символов: " + text.length;
+    updateSyncState();
+  }
+
+  function updateSyncState() {
+    var node = $("sb-layer");
+    if (!node || !window.Store) return;
+    if (!window.Store.isCloud()) {
+      node.textContent = "локально";
+      return;
+    }
+    var s = window.Store.state();
+    if (!s.online) {
+      node.textContent = s.pending ? "офлайн · " + s.pending + " в очереди" : "офлайн";
+    } else if (s.pending) {
+      node.textContent = "синхронизация · " + s.pending;
+    } else {
+      var t = s.lastSync ? new Date(s.lastSync).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "";
+      node.textContent = "GitHub" + (t ? " · " + t : "");
+    }
+  }
+
+  /* ---------------- дерево ---------------- */
+
+  function openMap() {
+    try {
+      return JSON.parse(localStorage.getItem("notes.tree") || "{}");
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function isOpen(dir) {
+    var map = openMap();
+    return dir in map ? !!map[dir] : true;
+  }
+
+  function setOpen(dir, value) {
+    var map = openMap();
+    map[dir] = value;
+    localStorage.setItem("notes.tree", JSON.stringify(map));
+  }
+
+  function buildIndex(notes) {
+    var byDir = {};
+    function ensure(d) {
+      if (!byDir[d]) byDir[d] = { folders: [], notes: [] };
+      return byDir[d];
+    }
+    ensure("");
+    state.folders.forEach(function (d) {
+      ensure(d);
+    });
+    state.folders.forEach(function (d) {
+      var parent = d.indexOf("/") >= 0 ? d.slice(0, d.lastIndexOf("/")) : "";
+      ensure(parent).folders.push(d);
+    });
+    notes.forEach(function (n) {
+      ensure(n.dir || "").notes.push(n);
+    });
+    Object.keys(byDir).forEach(function (d) {
+      byDir[d].folders.sort(function (a, b) {
+        return a.split("/").pop().localeCompare(b.split("/").pop(), "ru", { numeric: true });
+      });
+      byDir[d].notes.sort(function (a, b) {
+        if (a.number !== null && b.number !== null && a.number !== b.number) return a.number - b.number;
+        if (a.number !== null && b.number === null) return -1;
+        if (a.number === null && b.number !== null) return 1;
+        return a.title.localeCompare(b.title, "ru", { numeric: true });
+      });
+    });
+    return byDir;
+  }
+
+  function renderNoteRow(n, depth) {
+    return (
+      '<div class="row note-row' +
+      (n.path === state.current ? " active" : "") +
+      '" data-path="' +
+      escAttr(n.path) +
+      '" draggable="true" style="--depth:' +
+      depth +
+      '">' +
+      '<span class="label">' +
+      escAttr(n.title) +
+      "</span>" +
+      (n.number !== null ? '<span class="badge">' + n.number + "</span>" : "") +
+      '<button class="dots" data-act="menu" title="Действия">⋯</button></div>'
+    );
+  }
+
+  function renderFolderNode(dir, depth, byDir, counter) {
+    var node = byDir[dir];
+    if (!node) return "";
+    var name = dir.split("/").pop();
+    var total = countAll(dir, byDir);
+    var open = isOpen(dir);
+    var html =
+      '<div class="node folder' +
+      (open ? " open" : "") +
+      '" data-dir="' +
+      escAttr(dir) +
+      '">' +
+      '<div class="row folder-row" data-dir="' +
+      escAttr(dir) +
+      '" style="--depth:' +
+      depth +
+      '">' +
+      '<button class="twisty" data-act="toggle">▸</button>' +
+      '<span class="label">' +
+      escAttr(name) +
+      "</span>" +
+      '<span class="count">' +
+      total +
+      "</span>" +
+      '<button class="dots" data-act="menu" title="Действия">⋯</button></div>' +
+      '<div class="children">';
+    node.folders.forEach(function (sub) {
+      html += renderFolderNode(sub, depth + 1, byDir, counter);
+    });
+    node.notes.forEach(function (n) {
+      counter.count++;
+      html += renderNoteRow(n, depth + 1);
+    });
+    html += "</div></div>";
+    return html;
+  }
+
+  function countAll(dir, byDir) {
+    var node = byDir[dir];
+    if (!node) return 0;
+    var total = node.notes.length;
+    node.folders.forEach(function (sub) {
+      total += countAll(sub, byDir);
+    });
+    return total;
+  }
+
+  function renderTree(list) {
+    var notes = list || state.notes;
+    if (state.filterTag) {
+      notes = notes.filter(function (n) {
+        return (n.tags || []).indexOf(state.filterTag) >= 0;
+      });
+    }
+    var byDir = buildIndex(notes);
+    var html = "";
+    var counter = { count: 0 };
+    byDir[""].folders.forEach(function (dir) {
+      html += renderFolderNode(dir, 0, byDir, counter);
+    });
+    byDir[""].notes.forEach(function (n) {
+      html += renderNoteRow(n, 0);
+    });
+    if (!html) {
+      html = '<p class="empty-hint">' + (state.notes.length ? "Ничего не найдено" : "Пока нет заметок") + "</p>";
+    }
+    $("tree").innerHTML = html;
+    var openCount = $("tree").querySelectorAll(".node.folder.open").length;
+    if (state.query && openCount === 0) {
+      Array.prototype.forEach.call($("tree").querySelectorAll(".node.folder"), function (n) {
+        n.classList.add("open");
+      });
+    }
+  }
+
+  function toggleFolder(dir) {
+    var node = $("tree").querySelector('.node.folder[data-dir="' + cssEscape(dir) + '"]');
+    var value = !isOpen(dir);
+    setOpen(dir, value);
+    if (node) node.classList.toggle("open", value);
+  }
+
+  function cssEscape(value) {
+    return String(value).replace(/["\\]/g, "\\$&");
+  }
+
+  function renderTags() {
+    var box = $("tags");
+    var html = "";
+    state.tags.forEach(function (t) {
+      html +=
+        '<button class="tag-chip' +
+        (state.filterTag === t.name ? " active" : "") +
+        '" data-tag="' +
+        escAttr(t.name) +
+        '">#' +
+        escAttr(t.name) +
+        ' <span class="tag-count">' +
+        t.count +
+        "</span></button>";
+    });
+    box.innerHTML = html;
+    Array.prototype.forEach.call(box.querySelectorAll(".tag-chip"), function (btn) {
+      btn.addEventListener("click", function () {
+        var tag = btn.getAttribute("data-tag");
+        state.filterTag = state.filterTag === tag ? null : tag;
+        renderTags();
+        renderTree();
+      });
+    });
+  }
+
+  /* ---------------- поиск ---------------- */
+
+  function renderSearchResults(q, items) {
+    if (!items.length) {
+      $("tree").innerHTML = '<p class="empty-hint">По запросу «' + escAttr(q) + '» ничего нет</p>';
+      return;
+    }
+    var html = '<p class="search-count">Найдено: ' + items.length + "</p>";
+    items.forEach(function (n) {
+      var snippet = n.snippet
+        ? escAttr(n.snippet).replace(new RegExp(escRe(escAttr(q)), "gi"), function (m) {
+            return "<mark>" + m + "</mark>";
+          })
+        : "";
+      html +=
+        '<div class="row note-row search-item" data-path="' +
+        escAttr(n.path) +
+        '"><span class="label">' +
+        escAttr(n.title) +
+        '</span><span class="note-dir">' +
+        escAttr(n.dir || "") +
+        "</span>" +
+        (snippet ? '<span class="snippet">' + snippet + "</span>" : "") +
+        "</div>";
+    });
+    $("tree").innerHTML = html;
+  }
+
+  var searchTimer = null;
+
+  function onSearch() {
+    var q = $("search").value.trim();
+    state.query = q;
+    clearTimeout(searchTimer);
+    if (q.length < 2) {
+      renderTree();
+      return;
+    }
+    searchTimer = setTimeout(async function () {
+      try {
+        var data = await apiGet("/api/search?q=" + encodeURIComponent(q));
+        renderSearchResults(q, data.results);
+      } catch (e) {
+        setStatus(e.message, "warn");
+      }
+    }, 180);
+  }
+
+  /* ---------------- контекстное меню ---------------- */
+
+  function closeMenu() {
+    var m = $("ctxmenu");
+    if (m) m.remove();
+  }
+
+  function openMenu(items, x, y) {
+    closeMenu();
+    var menu = document.createElement("div");
+    menu.id = "ctxmenu";
+    menu.className = "ctxmenu";
+    items.forEach(function (it) {
+      if (it.sep) {
+        var sep = document.createElement("div");
+        sep.className = "sep";
+        menu.appendChild(sep);
+        return;
+      }
+      var b = document.createElement("button");
+      b.className = "ctx-item" + (it.danger ? " danger" : "");
+      b.textContent = it.label;
+      b.addEventListener("click", function () {
+        closeMenu();
+        it.run();
+      });
+      menu.appendChild(b);
+    });
+    document.body.appendChild(menu);
+    var rect = menu.getBoundingClientRect();
+    var left = Math.min(x, window.innerWidth - rect.width - 8);
+    var top = Math.min(y, window.innerHeight - rect.height - 8);
+    menu.style.left = Math.max(8, left) + "px";
+    menu.style.top = Math.max(8, top) + "px";
+  }
+
+  /* ---------------- заметка ---------------- */
+
+  function propsHtml() {
+    var p = state.props || {};
+    var parts = [];
+    if (p.number) parts.push('<span class="prop">№ ' + escAttr(p.number) + "</span>");
+    if (p.topic) parts.push('<span class="prop">' + escAttr(p.topic) + "</span>");
+    if (p.date) parts.push('<span class="prop">' + escAttr(p.date) + "</span>");
+    if (p.status) parts.push('<span class="prop prop-status">' + escAttr(p.status) + "</span>");
+    (p.tags || []).forEach(function (t) {
+      parts.push('<button class="prop prop-tag" data-tag="' + escAttr(t) + '">#' + escAttr(t) + "</button>");
+    });
+    return parts.length ? '<div class="props">' + parts.join("") + "</div>" : "";
+  }
+
+  function renderPreview() {
+    var box = $("preview");
+    var html = propsHtml() + window.renderMarkdown($("editor").value);
+    box.innerHTML = html || '<p class="empty-hint">Пустая заметка.</p>';
+    Array.prototype.forEach.call(box.querySelectorAll(".prop-tag"), function (btn) {
+      btn.addEventListener("click", function () {
+        state.filterTag = btn.getAttribute("data-tag");
+        renderTags();
+        renderTree();
+      });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll(".wikilink"), function (a) {
+      a.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        var target = a.getAttribute("data-target").trim();
+        var found =
+          state.notes.filter(function (n) {
+            return n.title === target;
+          })[0] ||
+          state.notes.filter(function (n) {
+            return n.title.toLowerCase().indexOf(target.toLowerCase()) >= 0;
+          })[0];
+        if (found) openNote(found.path);
+        else setStatus("Ссылка не найдена: " + target, "warn");
+      });
+    });
+  }
+
+  function schedulePreview() {
+    clearTimeout(state.previewTimer);
+    state.previewTimer = setTimeout(renderPreview, 350);
+  }
+
+  async function openNote(path) {
+    if (!path) return;
+    if (state.dirty) await saveNow();
+    try {
+      var data = await apiGet("/api/note?path=" + encodeURIComponent(path));
+      state.current = data.path;
+      state.props = data.props || {};
+      state.dirty = false;
+      localStorage.setItem("notes.last", data.path);
+      $("editor").value = data.body;
+      $("crumb").textContent = data.path;
+      document.title = data.title + " — Андезит";
+      renderPreview();
+      updateCounts();
+      renderTree();
+      $("empty").classList.add("hidden");
+      $("workspace").classList.remove("hidden");
+      $("toolbar").classList.toggle("hidden", state.view !== "edit");
+      setStatus("открыто");
+      if (window.innerWidth < 860) closeSidebar();
+    } catch (e) {
+      setStatus(e.message, "warn");
+    }
+  }
+
+  async function saveNow() {
+    if (!state.current) return;
+    clearTimeout(state.saveTimer);
+    try {
+      await apiPost("/api/save", { path: state.current, body: $("editor").value });
+      state.dirty = false;
+      setStatus("сохранено в " + new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }));
+      if (state.view === "preview") renderPreview();
+    } catch (e) {
+      setStatus("не сохранено: " + e.message, "warn");
+    }
+  }
+
+  function onEdit() {
+    state.dirty = true;
+    setStatus("есть изменения");
+    updateCounts();
+    clearTimeout(state.saveTimer);
+    state.saveTimer = setTimeout(saveNow, 900);
+    schedulePreview();
+  }
+
+  /* ---------------- вид ---------------- */
+
+  function setView(mode) {
+    state.view = mode;
+    localStorage.setItem("notes.view", mode);
+    var preview = mode === "preview";
+    $("preview").classList.toggle("hidden", !preview);
+    $("editor").classList.toggle("hidden", preview);
+    $("toolbar").classList.toggle("hidden", preview || !state.current);
+    $("btn-preview").classList.toggle("active", preview);
+    $("btn-preview").title = preview ? "Редактировать" : "Просмотр";
+    if (preview) renderPreview();
+  }
+
+  function showEmpty() {
+    state.current = null;
+    state.props = {};
+    $("editor").value = "";
+    $("crumb").textContent = "";
+    document.title = "Андезит";
+    $("empty").classList.remove("hidden");
+    $("workspace").classList.add("hidden");
+    $("toolbar").classList.add("hidden");
+    localStorage.removeItem("notes.last");
+    updateCounts();
+  }
+
+  function openSidebar() {
+    document.body.classList.add("sidebar-open");
+  }
+
+  function closeSidebar() {
+    document.body.classList.remove("sidebar-open");
+  }
+
+  function toggleSidebar() {
+    if (document.body.classList.contains("sidebar-open")) closeSidebar();
+    else openSidebar();
+  }
+
+  /* ---------------- модальные окна ---------------- */
+
+  function closeModal() {
+    $("modal").classList.add("hidden");
+    $("modal").innerHTML = "";
+  }
+
+  function openModal(opts) {
+    var overlay = $("modal");
+    var wrap = document.createElement("div");
+    wrap.className = "modal-card";
+
+    var h = document.createElement("h2");
+    h.textContent = opts.title;
+    wrap.appendChild(h);
+
+    if (opts.text) {
+      var p = document.createElement("p");
+      p.className = "modal-text";
+      p.textContent = opts.text;
+      wrap.appendChild(p);
+    }
+
+    var inputs = {};
+    (opts.fields || []).forEach(function (f) {
+      var label = document.createElement("label");
+      label.className = "field";
+      label.textContent = f.label;
+      var input;
+      if (f.type === "select") {
+        input = document.createElement("select");
+        (f.options || []).forEach(function (o) {
+          var opt = document.createElement("option");
+          opt.value = o.value;
+          opt.textContent = o.label;
+          if (o.value === f.value) opt.selected = true;
+          input.appendChild(opt);
+        });
+      } else {
+        input = document.createElement("input");
+        input.type = "text";
+        input.value = f.value || "";
+        input.placeholder = f.placeholder || "";
+      }
+      label.appendChild(input);
+      wrap.appendChild(label);
+      inputs[f.name] = input;
+    });
+
+    var actions = document.createElement("div");
+    actions.className = "modal-actions";
+
+    var cancel = document.createElement("button");
+    cancel.className = "btn ghost";
+    cancel.textContent = opts.cancelLabel || "Отмена";
+    cancel.addEventListener("click", closeModal);
+    actions.appendChild(cancel);
+
+    var ok = document.createElement("button");
+    ok.className = "btn primary" + (opts.danger ? " danger" : "");
+    ok.textContent = opts.submitLabel || "Сохранить";
+    actions.appendChild(ok);
+    wrap.appendChild(actions);
+
+    function submit() {
+      var values = {};
+      Object.keys(inputs).forEach(function (k) {
+        values[k] = inputs[k].value;
+      });
+      ok.disabled = true;
+      Promise.resolve(opts.onSubmit(values))
+        .then(function () {
+          closeModal();
+        })
+        .catch(function (e) {
+          setStatus(e.message, "warn");
+          ok.disabled = false;
+        });
+    }
+
+    ok.addEventListener("click", submit);
+    wrap.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" && ev.target.tagName === "INPUT") {
+        ev.preventDefault();
+        submit();
+      }
+    });
+
+    overlay.innerHTML = "";
+    overlay.appendChild(wrap);
+    overlay.classList.remove("hidden");
+    var first = wrap.querySelector("input");
+    if (first) {
+      first.focus();
+      first.select();
+    }
+    return wrap;
+  }
+
+  function folderOptions(includeRoot) {
+    var opts = [];
+    if (includeRoot) opts.push({ value: "", label: "(корень хранилища)" });
+    state.folders.forEach(function (f) {
+      opts.push({ value: f, label: f.split("/").join(" / ") });
+    });
+    return opts;
+  }
+
+  function currentDir() {
+    if (!state.current) return "";
+    var parts = state.current.split("/");
+    parts.pop();
+    return parts.join("/");
+  }
+
+  /* ---------------- действия ---------------- */
+
+  function askNewNote(dir) {
+    openModal({
+      title: "Новая заметка",
+      fields: [
+        { name: "title", label: "Название", type: "text", placeholder: "Например: Идеи на неделю" },
+        { name: "dir", label: "Папка", type: "select", options: folderOptions(true), value: dir != null ? dir : currentDir() }
+      ],
+      submitLabel: "Создать",
+      onSubmit: async function (v) {
+        if (!v.title.trim()) throw new Error("Введите название");
+        var res = await apiPost("/api/create", { title: v.title.trim(), dir: v.dir });
+        await refresh();
+        await openNote(res.path);
+      }
+    });
+  }
+
+  function askNewFolder(parent) {
+    openModal({
+      title: "Новая папка",
+      fields: [
+        { name: "name", label: "Название папки", type: "text", placeholder: "Например: Проекты" },
+        { name: "parent", label: "Внутри папки", type: "select", options: folderOptions(true), value: parent || "" }
+      ],
+      submitLabel: "Создать",
+      onSubmit: async function (v) {
+        if (!v.name.trim()) throw new Error("Введите название");
+        await apiPost("/api/folder/create", { name: v.name.trim(), parent: v.parent });
+        await refresh();
+      }
+    });
+  }
+
+  function askRenameNote(path) {
+    var title = path.split("/").pop().replace(/\.md$/, "");
+    openModal({
+      title: "Переименовать заметку",
+      fields: [{ name: "title", label: "Новое имя", type: "text", value: title }],
+      submitLabel: "Переименовать",
+      onSubmit: async function (v) {
+        var res = await apiPost("/api/rename", { path: path, title: v.title });
+        await refresh();
+        if (state.current === path) await openNote(res.path);
+      }
+    });
+  }
+
+  function askRenameFolder(dir) {
+    openModal({
+      title: "Переименовать папку",
+      fields: [{ name: "name", label: "Новое имя", type: "text", value: dir.split("/").pop() }],
+      submitLabel: "Переименовать",
+      onSubmit: async function (v) {
+        await apiPost("/api/folder/rename", { dir: dir, name: v.name });
+        await refresh();
+      }
+    });
+  }
+
+  function askMoveNote(path) {
+    openModal({
+      title: "Переместить заметку",
+      fields: [{ name: "dir", label: "Куда", type: "select", options: folderOptions(true), value: currentDir() }],
+      submitLabel: "Переместить",
+      onSubmit: async function (v) {
+        var res = await apiPost("/api/note/move", { path: path, dir: v.dir });
+        await refresh();
+        if (state.current === path) await openNote(res.path);
+      }
+    });
+  }
+
+  function askDeleteNote(path) {
+    openModal({
+      title: "Удалить заметку?",
+      text: "Файл переедет в папку .trash внутри хранилища — вернуть можно оттуда.",
+      submitLabel: "Удалить",
+      danger: true,
+      onSubmit: async function () {
+        await apiPost("/api/trash", { path: path });
+        await refresh();
+        if (state.current === path) showEmpty();
+      }
+    });
+  }
+
+  function askDeleteFolder(dir) {
+    openModal({
+      title: "Удалить папку?",
+      text: 'Папка «' + dir + '» вместе со всем содержимым переедет в .trash внутри хранилища.',
+      submitLabel: "Удалить",
+      danger: true,
+      onSubmit: async function () {
+        await apiPost("/api/folder/trash", { dir: dir });
+        await refresh();
+        if (state.current && state.current.indexOf(dir + "/") === 0) showEmpty();
+      }
+    });
+  }
+
+  function openCloudSetup() {
+    var cur = (window.Store && window.Store.config && window.Store.config()) || {};
+    openModal({
+      title: "Облачный режим (GitHub)",
+      text:
+        "Заметки будут храниться в приватном репозитории GitHub и открываться на телефоне без вашего компьютера.\n\n" +
+        "Нужен fine-grained token с правом Contents: Read and write только на этот репозиторий. " +
+        "Токен хранится в этом браузере.",
+      fields: [
+        {
+          name: "repo",
+          label: "Репозиторий (владелец/имя)",
+          type: "text",
+          value: cur.owner ? cur.owner + "/" + cur.repo : "",
+          placeholder: "gor802018-code/vault-notes"
+        },
+        { name: "branch", label: "Ветка", type: "text", value: cur.branch || "main" },
+        { name: "token", label: "Токен GitHub", type: "text", value: cur.token || "" }
+      ],
+      submitLabel: "Включить",
+      onSubmit: async function (v) {
+        var parts = String(v.repo || "").split("/");
+        if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
+          throw new Error("Укажите репозиторий как владелец/имя");
+        }
+        if (!v.token.trim()) throw new Error("Нужен токен");
+        window.Store.configure(parts[0], parts[1], v.branch, v.token);
+        setStatus("облачный режим включён, перезагрузка…");
+        setTimeout(function () {
+          location.reload();
+        }, 600);
+      }
+    });
+  }
+
+  function askSettings() {
+    var cloud = window.Store && window.Store.isCloud();
+    if (cloud) {
+      var c = window.Store.config();
+      var wrap = openModal({
+        title: "Настройки",
+        text: "Облачный режим: " + c.owner + "/" + c.repo + " (ветка " + (c.branch || "main") + ").\n" + window.location.origin,
+        fields: [],
+        cancelLabel: "Закрыть",
+        submitLabel: "Сменить доступ",
+        onSubmit: async function () {
+          setTimeout(openCloudSetup, 0);
+        }
+      });
+      var extra = document.createElement("div");
+      extra.className = "modal-extra";
+      extra.innerHTML = '<button class="btn" data-act="local">Вернуться к локальному режиму</button>';
+      wrap.insertBefore(extra, wrap.querySelector(".modal-actions"));
+      extra.addEventListener("click", function (ev) {
+        if (!ev.target.closest("button")) return;
+        window.Store.disable();
+        closeModal();
+        location.reload();
+      });
+      return;
+    }
+    var localWrap = openModal({
+      title: "Настройки",
+      text:
+        "Локальный режим. Хранилище: " + state.vault + "\nАдрес для телефона: " + window.location.origin +
+        "\nЗаметки — обычные .md файлы.",
+      fields: [{ name: "vault", label: "Папка хранилища (после перезапуска)", type: "text", value: state.vault }],
+      submitLabel: "Сохранить путь",
+      onSubmit: async function (v) {
+        await apiPost("/api/config", { vault: v.vault });
+        setStatus("путь сохранён, перезапустите приложение", "warn");
+      }
+    });
+    var localExtra = document.createElement("div");
+    localExtra.className = "modal-extra";
+    localExtra.innerHTML = '<button class="btn" data-act="cloud">Облачный режим (GitHub)</button>';
+    localWrap.insertBefore(localExtra, localWrap.querySelector(".modal-actions"));
+    localExtra.addEventListener("click", function (ev) {
+      if (!ev.target.closest("button")) return;
+      closeModal();
+      openCloudSetup();
+    });
+  }
+
+  function reveal(path) {
+    apiPost("/api/reveal", { path: path })
+      .then(function () {
+        setStatus("открыто в проводнике");
+      })
+      .catch(function (e) {
+        setStatus(e.message, "warn");
+      });
+  }
+
+  function noteMenu(path, x, y) {
+    openMenu(
+      [
+        {
+          label: "Открыть",
+          run: function () {
+            openNote(path);
+          }
+        },
+        {
+          label: "Переименовать",
+          run: function () {
+            askRenameNote(path);
+          }
+        },
+        {
+          label: "Переместить…",
+          run: function () {
+            askMoveNote(path);
+          }
+        },
+        {
+          label: "Показать в проводнике",
+          run: function () {
+            reveal(path);
+          }
+        },
+        { sep: true },
+        {
+          label: "Удалить",
+          danger: true,
+          run: function () {
+            askDeleteNote(path);
+          }
+        }
+      ],
+      x,
+      y
+    );
+  }
+
+  function folderMenu(dir, x, y) {
+    openMenu(
+      [
+        {
+          label: "Новая заметка здесь",
+          run: function () {
+            askNewNote(dir);
+          }
+        },
+        {
+          label: "Новая папка внутри",
+          run: function () {
+            askNewFolder(dir);
+          }
+        },
+        { sep: true },
+        {
+          label: "Переименовать",
+          run: function () {
+            askRenameFolder(dir);
+          }
+        },
+        {
+          label: "Показать в проводнике",
+          run: function () {
+            reveal(dir);
+          }
+        },
+        { sep: true },
+        {
+          label: "Удалить папку",
+          danger: true,
+          run: function () {
+            askDeleteFolder(dir);
+          }
+        }
+      ],
+      x,
+      y
+    );
+  }
+
+  /* ---------------- дерево: события ---------------- */
+
+  function bindTree() {
+    var tree = $("tree");
+
+    tree.addEventListener("click", function (ev) {
+      var dots = ev.target.closest(".dots");
+      if (dots) {
+        ev.stopPropagation();
+        var row = dots.closest(".row");
+        var rect = dots.getBoundingClientRect();
+        if (row.classList.contains("folder-row")) folderMenu(row.getAttribute("data-dir"), rect.left, rect.bottom + 4);
+        else noteMenu(row.getAttribute("data-path"), rect.left, rect.bottom + 4);
+        return;
+      }
+      var twisty = ev.target.closest(".twisty");
+      var folderRow = ev.target.closest(".folder-row");
+      if (twisty || folderRow) {
+        toggleFolder((folderRow || ev.target.closest(".node")).getAttribute("data-dir"));
+        return;
+      }
+      var noteRow = ev.target.closest(".note-row");
+      if (noteRow) openNote(noteRow.getAttribute("data-path"));
+    });
+
+    tree.addEventListener("contextmenu", function (ev) {
+      var row = ev.target.closest(".row");
+      if (!row) return;
+      ev.preventDefault();
+      if (row.classList.contains("folder-row")) folderMenu(row.getAttribute("data-dir"), ev.clientX, ev.clientY);
+      else noteMenu(row.getAttribute("data-path"), ev.clientX, ev.clientY);
+    });
+
+    tree.addEventListener("dragstart", function (ev) {
+      var row = ev.target.closest(".note-row");
+      if (!row) return;
+      state.dragPath = row.getAttribute("data-path");
+      row.classList.add("dragging");
+      ev.dataTransfer.setData("text/plain", state.dragPath);
+      ev.dataTransfer.effectAllowed = "move";
+    });
+
+    tree.addEventListener("dragend", function () {
+      state.dragPath = null;
+      Array.prototype.forEach.call(tree.querySelectorAll(".dragging, .drop-target"), function (n) {
+        n.classList.remove("dragging", "drop-target");
+      });
+    });
+
+    tree.addEventListener("dragover", function (ev) {
+      if (!state.dragPath) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = "move";
+      var folderRow = ev.target.closest(".folder-row");
+      Array.prototype.forEach.call(tree.querySelectorAll(".drop-target"), function (n) {
+        n.classList.remove("drop-target");
+      });
+      if (folderRow) folderRow.classList.add("drop-target");
+    });
+
+    tree.addEventListener("drop", async function (ev) {
+      if (!state.dragPath) return;
+      ev.preventDefault();
+      var folderRow = ev.target.closest(".folder-row");
+      var target = folderRow ? folderRow.getAttribute("data-dir") : "";
+      var moving = state.dragPath;
+      state.dragPath = null;
+      try {
+        var res = await apiPost("/api/note/move", { path: moving, dir: target });
+        await refresh();
+        if (state.current === moving) await openNote(res.path);
+        setStatus("перемещено");
+      } catch (e) {
+        setStatus(e.message, "warn");
+      }
+    });
+  }
+
+  /* ---------------- форматирование ---------------- */
+
+  function surround(before, after) {
+    var ta = $("editor");
+    var start = ta.selectionStart;
+    var end = ta.selectionEnd;
+    var text = ta.value;
+    var selected = text.slice(start, end);
+    ta.value = text.slice(0, start) + before + selected + after + text.slice(end);
+    var pos = start + before.length + selected.length;
+    ta.focus();
+    ta.setSelectionRange(pos, pos);
+    onEdit();
+  }
+
+  function prefixLine(prefix) {
+    var ta = $("editor");
+    var start = ta.selectionStart;
+    var text = ta.value;
+    var lineStart = text.lastIndexOf("\n", start - 1) + 1;
+    ta.value = text.slice(0, lineStart) + prefix + text.slice(lineStart);
+    var pos = start + prefix.length;
+    ta.focus();
+    ta.setSelectionRange(pos, pos);
+    onEdit();
+  }
+
+  function handleToolbar(ev) {
+    var btn = ev.target.closest("button[data-act]");
+    if (!btn) return;
+    ev.preventDefault();
+    var act = btn.getAttribute("data-act");
+    if (act === "bold") surround("**", "**");
+    else if (act === "italic") surround("_", "_");
+    else if (act === "code") surround("`", "`");
+    else if (act === "h2") prefixLine("## ");
+    else if (act === "list") prefixLine("- ");
+    else if (act === "task") prefixLine("- [ ] ");
+    else if (act === "quote") prefixLine("> ");
+    else if (act === "link") surround("[", "](https://)");
+    else if (act === "number") prefixLine("1. ");
+  }
+
+  /* ---------------- события ---------------- */
+
+  function bind() {
+    $("btn-new").addEventListener("click", function () {
+      askNewNote(currentDir());
+    });
+    $("btn-new-folder").addEventListener("click", function () {
+      askNewFolder(currentDir());
+    });
+    $("btn-save").addEventListener("click", saveNow);
+    $("btn-more").addEventListener("click", function () {
+      if (!state.current) return;
+      var rect = $("btn-more").getBoundingClientRect();
+      noteMenu(state.current, rect.right - 220, rect.bottom + 4);
+    });
+    $("btn-menu").addEventListener("click", toggleSidebar);
+    $("btn-preview").addEventListener("click", function () {
+      setView(state.view === "preview" ? "edit" : "preview");
+    });
+    $("search").addEventListener("input", onSearch);
+    $("editor").addEventListener("input", onEdit);
+    $("editor").addEventListener("keydown", function (ev) {
+      if (ev.key === "Tab") {
+        ev.preventDefault();
+        var ta = ev.target;
+        var start = ta.selectionStart;
+        ta.value = ta.value.slice(0, start) + "  " + ta.value.slice(ta.selectionEnd);
+        ta.setSelectionRange(start + 2, start + 2);
+        onEdit();
+      }
+    });
+    $("toolbar").addEventListener("mousedown", handleToolbar);
+    $("toolbar").addEventListener("click", function (ev) {
+      ev.preventDefault();
+    });
+    $("modal").addEventListener("click", function (ev) {
+      if (ev.target === $("modal")) closeModal();
+    });
+    $("veil").addEventListener("click", closeSidebar);
+    $("btn-sidebar-settings").addEventListener("click", function () {
+      closeSidebar();
+      askSettings();
+    });
+    document.addEventListener("click", function (ev) {
+      if (!ev.target.closest("#ctxmenu")) closeMenu();
+    });
+    document.addEventListener("scroll", closeMenu, true);
+
+    document.addEventListener("keydown", function (ev) {
+      var mod = ev.ctrlKey || ev.metaKey;
+      var key = (ev.key || "").toLowerCase();
+      if (mod && key === "s") {
+        ev.preventDefault();
+        saveNow();
+      } else if (mod && key === "e") {
+        ev.preventDefault();
+        setView(state.view === "preview" ? "edit" : "preview");
+      } else if (mod && key === "n") {
+        ev.preventDefault();
+        askNewNote(currentDir());
+      } else if (ev.key === "Escape") {
+        closeModal();
+        closeMenu();
+        closeSidebar();
+      }
+    });
+
+    window.addEventListener("beforeunload", function (ev) {
+      if (state.dirty) {
+        ev.preventDefault();
+        ev.returnValue = "";
+      }
+    });
+  }
+
+  async function refresh() {
+    var data = await apiGet("/api/bootstrap");
+    state.notes = data.notes || [];
+    state.folders = data.folders || [];
+    state.tags = data.tags || [];
+    state.vault = data.vault || "";
+    renderTags();
+    renderTree();
+  }
+
+  async function boot() {
+    bind();
+    bindTree();
+    setView(state.view);
+    setInterval(updateSyncState, 3000);
+    window.addEventListener("online", updateSyncState);
+    window.addEventListener("offline", updateSyncState);
+    try {
+      await refresh();
+    } catch (e) {
+      setStatus("Сервер недоступен: " + e.message, "warn");
+      return;
+    }
+    var last = localStorage.getItem("notes.last");
+    if (last) openNote(last);
+    else if (state.notes.length) openNote(state.notes[0].path);
+    else showEmpty();
+  }
+
+  document.addEventListener("DOMContentLoaded", boot);
+})();
