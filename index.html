@@ -8,10 +8,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Андезит" />
     <title>Андезит</title>
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="stylesheet" href="/style.css" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <div id="app">
@@ -92,14 +92,13 @@
     <div id="status"></div>
     <div id="modal" class="hidden"></div>
 
-    <script src="/md.js"></script>
     <script src="md.js"></script>
     <script src="store.js"></script>
     <script src="app.js"></script>
     <script>
       if ("serviceWorker" in navigator) {
         window.addEventListener("load", function () {
-          navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
+          navigator.serviceWorker.register("sw.js").catch(function () {});
         });
       }
       let deferredPrompt = null;

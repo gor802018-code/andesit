@@ -1,6 +1,23 @@
-/* Офлайн-оболочка приложения: интерфейс кэшируется, данные — в IndexedDB. */
-const CACHE = "andesit-shell-v2";
-const SHELL = ["/", "/index.html", "/app.js", "/store.js", "/md.js", "/style.css", "/manifest.webmanifest", "/icon.svg"];
+/* Офлайн-оболочка приложения: интерфейс кэшируется, данные — в IndexedDB.
+   Пути считаются от каталога, в котором лежит service worker,
+   поэтому приложение работает и в корне домена, и в подпапке (GitHub Pages). */
+const SCOPE = self.registration.scope;
+const CACHE = "andesit-shell-v3";
+const SHELL = [
+  "",
+  "index.html",
+  "app.js",
+  "store.js",
+  "md.js",
+  "style.css",
+  "manifest.webmanifest",
+  "icon.svg",
+  "icon-192.png",
+  "icon-512.png",
+  "apple-touch-icon.png"
+].map((p) => SCOPE + p);
+
+const INDEX = SCOPE + "index.html";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -23,20 +40,18 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.pathname.startsWith("/api/")) return;
+  if (event.request.method !== "GET" || url.pathname.indexOf("/api/") >= 0) return;
   if (url.origin !== location.origin) return;
 
-  const isNavigation = event.request.mode === "navigate";
-
-  if (isNavigation) {
+  if (event.request.mode === "navigate") {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
           const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put("/index.html", copy));
+          caches.open(CACHE).then((cache) => cache.put(INDEX, copy));
           return response;
         })
-        .catch(() => caches.match("/index.html").then((hit) => hit || caches.match("/")))
+        .catch(() => caches.match(INDEX).then((hit) => hit || caches.match(SCOPE)))
     );
     return;
   }
