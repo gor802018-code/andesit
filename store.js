@@ -21,6 +21,7 @@
   var loading = null;
   var syncing = false;
   var lastSync = 0;
+  var lastError = "";
   var syncTimer = null;
   var dbPromise = null;
 
@@ -342,6 +343,7 @@
         try {
           await pushRow(row);
         } catch (e) {
+          lastError = e.message || "не удалось отправить изменения";
           if (String(e.message).indexOf("Конфликт") >= 0) {
             try {
               var data = await gh(contentsUrl(row.path) + "?ref=" + encodeURIComponent(branch()));
@@ -384,13 +386,19 @@
         if (!stored.length) {
           try {
             await pullAll(false);
+            lastError = "";
           } catch (e) {
-            /* офлайн — работаем на локальных данных */
+            lastError = e.message || "не удалось прочитать репозиторий";
           }
         } else {
           pullAll(true)
-            .then(flush)
-            .catch(function () {});
+            .then(function () {
+              lastError = "";
+              return flush();
+            })
+            .catch(function (e) {
+              lastError = e.message || "не удалось синхронизировать";
+            });
         }
       }
     })();
@@ -703,7 +711,8 @@
         online: navigator.onLine,
         pending: pendingCount(),
         syncing: syncing,
-        lastSync: lastSync
+        lastSync: lastSync,
+        error: lastError
       };
     },
     request: function (url, options) {

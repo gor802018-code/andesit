@@ -78,9 +78,16 @@
     if (!node || !window.Store) return;
     if (!window.Store.isCloud()) {
       node.textContent = "локально";
+      node.title = "Облачный режим не включён";
       return;
     }
     var s = window.Store.state();
+    if (s.error) {
+      node.textContent = "ошибка синхронизации";
+      node.title = s.error;
+      return;
+    }
+    node.title = "Синхронизация с GitHub";
     if (!s.online) {
       node.textContent = s.pending ? "офлайн · " + s.pending + " в очереди" : "офлайн";
     } else if (s.pending) {
@@ -759,13 +766,28 @@
       });
       var extra = document.createElement("div");
       extra.className = "modal-extra";
-      extra.innerHTML = '<button class="btn" data-act="local">Вернуться к локальному режиму</button>';
+      extra.innerHTML =
+        '<button class="btn" data-act="sync">Синхронизировать</button>' +
+        '<button class="btn" data-act="local">Вернуться к локальному режиму</button>';
       wrap.insertBefore(extra, wrap.querySelector(".modal-actions"));
-      extra.addEventListener("click", function (ev) {
-        if (!ev.target.closest("button")) return;
-        window.Store.disable();
-        closeModal();
-        location.reload();
+      extra.addEventListener("click", async function (ev) {
+        var btn = ev.target.closest("button");
+        if (!btn) return;
+        if (btn.getAttribute("data-act") === "local") {
+          window.Store.disable();
+          closeModal();
+          location.reload();
+          return;
+        }
+        setStatus("синхронизация…");
+        try {
+          await window.Store.sync();
+          await refresh();
+          var s = window.Store.state();
+          setStatus(s.error ? s.error : "синхронизировано", s.error ? "warn" : "");
+        } catch (e) {
+          setStatus(e.message, "warn");
+        }
       });
       return;
     }
