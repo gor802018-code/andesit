@@ -22,6 +22,8 @@
   var syncing = false;
   var lastSync = 0;
   var lastError = "";
+  var refSha = "";
+  var listeners = [];
   var syncTimer = null;
   var dbPromise = null;
 
@@ -360,12 +362,46 @@
     }
   }
 
-  function scheduleSync(delay) {
-    clearTimeout(syncTimer);
+  function scheduleSync(delay) {    clearTimeout(syncTimer);
     syncTimer = setTimeout(function () {
       if (!isCloud()) return;
       flush();
     }, delay == null ? 1500 : delay);
+  }
+
+  function notify() {
+    listeners.forEach(function (fn) {
+      try {
+        fn();
+      } catch (e) {
+        /* сбой слушателя не должен ломать синхронизацию */
+      }
+    });
+  }
+
+  async function remoteRef() {
+    var data = await gh(repoUrl("/git/ref/heads/" + encodeURIComponent(branch())));
+    return (data && data.object && data.object.sha) || "";
+  }
+
+  async function checkRemote() {
+    if (!isCloud() || !navigator.onLine) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    try {
+      var sha = await remoteRef();
+      if (!refSha) {
+        refSha = sha;
+        return;
+      }
+      if (sha && sha !== refSha) {
+        refSha = sha;
+        await pullAll(true);
+        lastError = "";
+        notify();
+      }
+    } catch (e) {
+      lastError = e.message || "не удалось проверить изменения";
+    }
   }
 
   async function ensureLoaded() {
@@ -383,6 +419,11 @@
       });
       loaded = true;
       if (isCloud()) {
+        remoteRef()
+          .then(function (sha) {
+            refSha = sha;
+          })
+          .catch(function () {});
         if (!stored.length) {
           try {
             await pullAll(false);
@@ -705,6 +746,12 @@
     sync: function () {
       return flush();
     },
+    onChange: function (fn) {
+      if (typeof fn === "function") listeners.push(fn);
+    },
+    checkNow: function () {
+      return checkRemote();
+    },
     state: function () {
       return {
         cloud: isCloud(),
@@ -727,4 +774,10 @@
   setInterval(function () {
     if (isCloud() && pendingCount() && navigator.onLine) flush();
   }, 30000);
+
+  setInterval(checkRemote, 20000);
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") checkRemote();
+  });
 })();

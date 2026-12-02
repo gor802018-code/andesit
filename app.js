@@ -1127,6 +1127,23 @@
     setInterval(updateSyncState, 3000);
     window.addEventListener("online", updateSyncState);
     window.addEventListener("offline", updateSyncState);
+    if (window.Store && window.Store.onChange) {
+      window.Store.onChange(async function () {
+        await refresh();
+        if (state.current && !state.dirty) {
+          try {
+            var data = await apiGet("/api/note?path=" + encodeURIComponent(state.current));
+            state.props = data.props || {};
+            $("editor").value = data.body;
+            renderPreview();
+            updateCounts();
+            setStatus("обновлено с сервера");
+          } catch (e) {
+            /* заметку могли удалить — оставляем как есть */
+          }
+        }
+      });
+    }
     try {
       await refresh();
     } catch (e) {
