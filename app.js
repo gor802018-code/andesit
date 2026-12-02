@@ -9,7 +9,7 @@
     current: null,
     props: {},
     dirty: false,
-    view: localStorage.getItem("notes.view") || "preview",
+    view: localStorage.getItem("notes.view.v2") || "preview",
     filterTag: null,
     query: "",
     saveTimer: null,
@@ -61,6 +61,12 @@
     if (!node) return;
     node.textContent = text;
     node.className = "status" + (tone ? " " + tone : "");
+    clearTimeout(setStatus.timer);
+    if (text) {
+      setStatus.timer = setTimeout(function () {
+        node.textContent = "";
+      }, tone === "warn" ? 8000 : 3500);
+    }
   }
 
   function updateCounts() {
@@ -421,7 +427,8 @@
       state.dirty = false;
       localStorage.setItem("notes.last", data.path);
       $("editor").value = data.body;
-      $("crumb").textContent = data.path;
+      $("crumb").textContent = data.title;
+      $("crumb").title = data.path;
       document.title = data.title + " — Андезит";
       renderPreview();
       updateCounts();
@@ -462,7 +469,7 @@
 
   function setView(mode) {
     state.view = mode;
-    localStorage.setItem("notes.view", mode);
+    localStorage.setItem("notes.view.v2", mode);
     var preview = mode === "preview";
     $("preview").classList.toggle("hidden", !preview);
     $("editor").classList.toggle("hidden", preview);
