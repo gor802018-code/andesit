@@ -1114,3 +1114,14 @@ mark {
     font-size: 15px;
   }
 }
+
+/* Явное поведение выдвижной панели на телефоне */
+@media (max-width: 860px) {
+  body:not(.sidebar-open) #sidebar {
+    transform: translateX(-102%) !important;
+  }
+
+  body.sidebar-open #sidebar {
+    transform: translateX(0) !important;
+  }
+}
