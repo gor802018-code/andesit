@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Андезит — проверка подключения</title>
+    <style>
+      :root {
+        --bg: #1e1e1e;
+        --panel: #262626;
+        --line: #363636;
+        --text: #dcddde;
+        --muted: #9a9a9a;
+        --accent: #a882ff;
+        --ok: #7bd88f;
+        --bad: #ef6b6b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 20px;
+        background: var(--bg);
+        color: var(--text);
+        font: 15px/1.55 "Segoe UI", system-ui, sans-serif;
+      }
+      h1 { font-size: 19px; margin: 0 0 4px; }
+      p.hint { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
+      label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+      input[type="text"] {
+        width: 100%;
+        margin-top: 5px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--text);
+        font-size: 14px;
+      }
+      button {
+        width: 100%;
+        padding: 12px;
+        border: 0;
+        border-radius: 9px;
+        background: var(--accent);
+        color: #1a1a1a;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      button:disabled { opacity: 0.6; }
+      #out {
+        margin-top: 18px;
+        font: 13px/1.6 "Consolas", "JetBrains Mono", monospace;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .ok { color: var(--ok); }
+      .bad { color: var(--bad); }
+      .row { margin: 0 0 10px; }
+      .chk { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); margin: 14px 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Проверка подключения</h1>
+    <p class="hint">Токен не сохраняется и никуда не отправляется — запросы идут прямо из браузера в GitHub API.</p>
+
+    <label>Репозиторий
+      <input id="repo" type="text" value="gor802018-code/vault-notes" />
+    </label>
+    <label>Ветка
+      <input id="branch" type="text" value="main" />
+    </label>
+    <label>Токен
+      <input id="token" type="text" placeholder="github_pat_…" autocapitalize="off" autocorrect="off" spellcheck="false" />
+    </label>
+
+    <div class="chk">
+      <input id="write" type="checkbox" />
+      <span>Проверить и запись (создаст и удалит служебный файл)</span>
+    </div>
+
+    <button id="run">Проверить</button>
+    <div id="out"></div>
+
+    <script>
+      const out = document.getElementById("out");
+
+      function line(ok, text) {
+        const div = document.createElement("div");
+        div.className = "row " + (ok === null ? "" : ok ? "ok" : "bad");
+        div.textContent = (ok === null ? "• " : ok ? "✓ " : "✗ ") + text;
+        out.appendChild(div);
+        return div;
+      }
+
+      async function api(path, token, options) {
+        const res = await fetch("https://api.github.com" + path, {
+          method: (options && options.method) || "GET",
+          headers: {
+            Authorization: "Bearer " + token,
+            Accept: "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json"
+          },
+          body: options && options.body ? JSON.stringify(options.body) : undefined
+        });
+        let data = null;
+        try {
+          data = await res.json();
+        } catch (e) {
+          data = null;
+        }
+        return { status: res.status, data };
+      }
+
+      document.getElementById("run").addEventListener("click", async function () {
+        const btn = this;
+        out.innerHTML = "";
+        const repo = document.getElementById("repo").value.trim();
+        const branch = document.getElementById("branch").value.trim() || "main";
+        const token = document.getElementById("token").value.trim();
+        const withWrite = document.getElementById("write").checked;
+
+        if (!repo.includes("/")) return line(false, "Репозиторий нужно указать как владелец/имя");
+        if (!token) return line(false, "Нужен токен");
+
+        btn.disabled = true;
+        try {
+          const head = await api("/repos/" + repo, token);
+          if (head.status === 401) {
+            line(false, "Токен не принят (401): неверный, просрочен или отозван");
+            return;
+          }
+          if (head.status === 404) {
+            line(false, "Репозиторий не найден для этого токена (404): либо опечатка, либо токену не выдан доступ к нему");
+            return;
+          }
+          if (head.status !== 200) {
+            line(false, "Ответ GitHub: " + head.status + " " + ((head.data && head.data.message) || ""));
+            return;
+          }
+          line(true, "Репозиторий доступен: " + head.data.full_name + (head.data.private ? " (приватный)" : " (публичный)"));
+
+          const br = await api("/repos/" + repo + "/branches/" + encodeURIComponent(branch), token);
+          line(br.status === 200, "Ветка «" + branch + "»: " + br.status);
+
+          const tree = await api("/repos/" + repo + "/git/trees/" + encodeURIComponent(branch) + "?recursive=1", token);
+          if (tree.status !== 200) {
+            line(false, "Не удалось прочитать дерево файлов: " + tree.status);
+          } else {
+            const files = (tree.data.tree || []).filter((n) => n.type === "blob" && /\.md$/i.test(n.path));
+            line(files.length > 0, "Файлов .md в репозитории: " + files.length);
+            files.slice(0, 5).forEach((f) => line(null, f.path));
+            if (files.length > 5) line(null, "… ещё " + (files.length - 5));
+          }
+
+          if (withWrite) {
+            const path = ".check-" + Date.now() + ".md";
+            const put = await api("/repos/" + repo + "/contents/" + encodeURIComponent(path), token, {
+              method: "PUT",
+              body: { message: "Проверка доступа", content: btoa("check"), branch: branch }
+            });
+            if (put.status === 201 || put.status === 200) {
+              line(true, "Запись разрешена (файл создан)");
+              const del = await api("/repos/" + repo + "/contents/" + encodeURIComponent(path), token, {
+                method: "DELETE",
+                body: { message: "Проверка доступа", sha: put.data.content.sha, branch: branch }
+              });
+              line(del.status === 200, "Служебный файл удалён: " + del.status);
+            } else {
+              line(false, "Запись запрещена: " + put.status + " " + ((put.data && put.data.message) || ""));
+            }
+          }
+        } catch (e) {
+          line(false, "Ошибка: " + e.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>
