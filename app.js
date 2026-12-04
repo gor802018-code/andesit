@@ -429,7 +429,7 @@
       $("editor").value = data.body;
       $("crumb").textContent = data.title;
       $("crumb").title = data.path;
-      document.title = data.title + " — Андезит";
+      document.title = data.title + " — Andesit";
       renderPreview();
       updateCounts();
       renderTree();
@@ -484,7 +484,7 @@
     state.props = {};
     $("editor").value = "";
     $("crumb").textContent = "";
-    document.title = "Андезит";
+    document.title = "Andesit";
     $("empty").classList.remove("hidden");
     $("workspace").classList.add("hidden");
     $("toolbar").classList.add("hidden");

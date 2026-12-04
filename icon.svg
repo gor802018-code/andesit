@@ -1,15 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#5f6ff0" />
-      <stop offset="1" stop-color="#8f7bff" />
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="108" fill="url(#bg)" />
-  <rect x="126" y="104" width="260" height="304" rx="34" fill="#ffffff" opacity="0.96" />
-  <g stroke="#5f6ff0" stroke-width="20" stroke-linecap="round">
-    <path d="M178 186h156" />
-    <path d="M178 250h156" />
-    <path d="M178 314h96" />
-  </g>
+  <polygon points="256.0,266.2 256.0,30.7 409.6,148.5" fill="#a6a6a6"/>
+  <polygon points="256.0,266.2 409.6,148.5 445.4,261.1" fill="#8a8a8a"/>
+  <polygon points="256.0,266.2 445.4,261.1 256.0,481.3" fill="#666666"/>
+  <polygon points="256.0,266.2 256.0,481.3 66.6,261.1" fill="#4d4d4d"/>
+  <polygon points="256.0,266.2 66.6,261.1 102.4,148.5" fill="#747474"/>
+  <polygon points="256.0,266.2 102.4,148.5 256.0,30.7" fill="#bdbdbd"/>
+  <polygon points="256.0,30.7 409.6,148.5 445.4,261.1 256.0,481.3 66.6,261.1 102.4,148.5" fill="url(#gloss)"/>
 </svg>
