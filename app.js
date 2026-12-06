@@ -178,6 +178,7 @@
     if (!node) return "";
     var name = dir.split("/").pop();
     var total = countAll(dir, byDir);
+    if (state.filterTag && total === 0) return "";
     var open = isOpen(dir);
     var html =
       '<div class="node folder' +
