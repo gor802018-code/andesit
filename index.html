@@ -27,7 +27,11 @@
         <div class="search-wrap">
           <input id="search" type="search" placeholder="Поиск по заметкам…" autocomplete="off" />
         </div>
-        <div id="tags"></div>
+        <div class="tags-bar">
+          <button id="btn-tags" type="button" aria-expanded="false">Теги</button>
+          <button id="tag-filter" type="button" class="tag-chip active" hidden></button>
+        </div>
+        <div id="tags" hidden></div>
         <div id="tree"></div>
         <div class="side-foot">
           <button id="btn-sidebar-settings">Настройки</button>

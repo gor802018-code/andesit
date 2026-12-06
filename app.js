@@ -259,6 +259,23 @@
     return String(value).replace(/["\\]/g, "\\$&");
   }
 
+  function tagsPanelOpen() {
+    return localStorage.getItem("notes.tags") === "1";
+  }
+
+  function applyTagsPanel() {
+    var open = tagsPanelOpen();
+    var btn = $("btn-tags");
+    $("tags").hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.textContent = open ? "Скрыть теги" : "Теги";
+  }
+
+  function setTagsPanel(open) {
+    localStorage.setItem("notes.tags", open ? "1" : "0");
+    applyTagsPanel();
+  }
+
   function renderTags() {
     var box = $("tags");
     var html = "";
@@ -275,6 +292,16 @@
         "</span></button>";
     });
     box.innerHTML = html;
+
+    var filterBtn = $("tag-filter");
+    if (state.filterTag) {
+      filterBtn.hidden = false;
+      filterBtn.textContent = "#" + state.filterTag + " ×";
+      filterBtn.title = "Сбросить фильтр";
+    } else {
+      filterBtn.hidden = true;
+    }
+
     Array.prototype.forEach.call(box.querySelectorAll(".tag-chip"), function (btn) {
       btn.addEventListener("click", function () {
         var tag = btn.getAttribute("data-tag");
@@ -1051,6 +1078,14 @@
       noteMenu(state.current, rect.right - 220, rect.bottom + 4);
     });
     $("btn-menu").addEventListener("click", toggleSidebar);
+    $("btn-tags").addEventListener("click", function () {
+      setTagsPanel(!tagsPanelOpen());
+    });
+    $("tag-filter").addEventListener("click", function () {
+      state.filterTag = null;
+      renderTags();
+      renderTree();
+    });
     $("btn-preview").addEventListener("click", function () {
       setView(state.view === "preview" ? "edit" : "preview");
     });
@@ -1122,6 +1157,7 @@
 
   async function boot() {
     bind();
+    applyTagsPanel();
     bindTree();
     setView(state.view);
     setInterval(updateSyncState, 3000);

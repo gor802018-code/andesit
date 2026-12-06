@@ -114,11 +114,46 @@ button {
   background: var(--panel-3);
 }
 
+.tags-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 8px;
+}
+
+#btn-tags {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+#btn-tags:hover {
+  color: var(--text);
+  border-color: #3a4150;
+}
+
+#btn-tags[aria-expanded="true"] {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
 #tags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   padding: 0 12px 10px;
+  max-height: 38vh;
+  overflow-y: auto;
+  flex: 0 0 auto;
+}
+
+#tags[hidden] {
+  display: none;
 }
 
 .tag-chip {
