@@ -412,10 +412,64 @@
     return parts.length ? '<div class="props">' + parts.join("") + "</div>" : "";
   }
 
+  var graphCache = null;
+
+  async function ensureGraph(force) {
+    if (graphCache && !force) return graphCache;
+    try {
+      graphCache = await apiGet("/api/graph");
+    } catch (e) {
+      graphCache = { nodes: [], links: [] };
+    }
+    return graphCache;
+  }
+
+  async function updateBacklinks() {
+    var preview = $("preview");
+    if (!preview) return;
+    var host = document.getElementById("backlinks");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "backlinks";
+      preview.appendChild(host);
+    }
+    if (!state.current) {
+      host.innerHTML = "";
+      return;
+    }
+    var graph = await ensureGraph();
+    var titles = {};
+    (graph.nodes || []).forEach(function (n) {
+      titles[n.path] = n.title;
+    });
+    var items = (graph.links || [])
+      .filter(function (l) {
+        return l.target === state.current;
+      })
+      .map(function (l) {
+        return { path: l.source, title: titles[l.source] || l.source };
+      });
+    if (!items.length) {
+      host.innerHTML = "";
+      return;
+    }
+    var html = '<h3 class="backlinks-title">Ссылки сюда · ' + items.length + "</h3>";
+    items.forEach(function (it) {
+      html += '<button class="backlink" data-path="' + escAttr(it.path) + '">' + escAttr(it.title) + "</button>";
+    });
+    host.innerHTML = html;
+    Array.prototype.forEach.call(host.querySelectorAll(".backlink"), function (btn) {
+      btn.addEventListener("click", function () {
+        openNote(btn.getAttribute("data-path"));
+      });
+    });
+  }
+
   function renderPreview() {
     var box = $("preview");
     var html = propsHtml() + window.renderMarkdown($("editor").value);
     box.innerHTML = html || '<p class="empty-hint">Пустая заметка.</p>';
+    updateBacklinks();
     Array.prototype.forEach.call(box.querySelectorAll(".prop-tag"), function (btn) {
       btn.addEventListener("click", function () {
         state.filterTag = btn.getAttribute("data-tag");
@@ -464,7 +518,7 @@
       renderTree();
       $("empty").classList.add("hidden");
       $("workspace").classList.remove("hidden");
-      $("toolbar").classList.toggle("hidden", state.view !== "edit");
+      $("toolbar").classList.toggle("hidden", state.view === "preview");
       setStatus("открыто");
       if (window.innerWidth < 860) closeSidebar();
     } catch (e) {
@@ -478,6 +532,7 @@
     try {
       await apiPost("/api/save", { path: state.current, body: $("editor").value });
       state.dirty = false;
+      graphCache = null;
       setStatus("сохранено в " + new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }));
       if (state.view === "preview") renderPreview();
     } catch (e) {
@@ -545,19 +600,196 @@
     hl.scrollLeft = $("editor").scrollLeft;
   }
 
+  /* ---------------- граф связей ---------------- */
+
+  var graphNodes = [];
+  var graphLinks = [];
+
+  function layoutForce(nodes, links, w, h) {
+    var count = nodes.length;
+    var index = {};
+    nodes.forEach(function (n, i) {
+      index[n.path] = i;
+      var a = (i / Math.max(1, count)) * Math.PI * 2;
+      var r = Math.min(w, h) * 0.33;
+      n.x = w / 2 + Math.cos(a) * r;
+      n.y = h / 2 + Math.sin(a) * r;
+      n.vx = 0;
+      n.vy = 0;
+      n.deg = 0;
+    });
+    links.forEach(function (l) {
+      if (index[l.source] == null || index[l.target] == null) return;
+      nodes[index[l.source]].deg++;
+      nodes[index[l.target]].deg++;
+    });
+
+    for (var step = 0; step < 220; step++) {
+      for (var i = 0; i < count; i++) {
+        for (var j = i + 1; j < count; j++) {
+          var a = nodes[i];
+          var b = nodes[j];
+          var dx = a.x - b.x;
+          var dy = a.y - b.y;
+          var d2 = dx * dx + dy * dy || 0.01;
+          var d = Math.sqrt(d2);
+          var force = 1400 / d2;
+          a.vx += (dx / d) * force;
+          a.vy += (dy / d) * force;
+          b.vx -= (dx / d) * force;
+          b.vy -= (dy / d) * force;
+        }
+      }
+      links.forEach(function (l) {
+        var a = nodes[index[l.source]];
+        var b = nodes[index[l.target]];
+        if (!a || !b) return;
+        var dx = b.x - a.x;
+        var dy = b.y - a.y;
+        var d = Math.sqrt(dx * dx + dy * dy) || 0.01;
+        var force = (d - 110) * 0.015;
+        a.vx += (dx / d) * force;
+        a.vy += (dy / d) * force;
+        b.vx -= (dx / d) * force;
+        b.vy -= (dy / d) * force;
+      });
+      nodes.forEach(function (n) {
+        n.vx += (w / 2 - n.x) * 0.004;
+        n.vy += (h / 2 - n.y) * 0.004;
+        n.x += Math.max(-14, Math.min(14, n.vx));
+        n.y += Math.max(-14, Math.min(14, n.vy));
+        n.vx *= 0.8;
+        n.vy *= 0.8;
+        n.x = Math.max(24, Math.min(w - 24, n.x));
+        n.y = Math.max(24, Math.min(h - 24, n.y));
+      });
+    }
+  }
+
+  function drawGraph() {
+    var canvas = $("graph-canvas");
+    if (!canvas) return;
+    var dpr = window.devicePixelRatio || 1;
+    var w = canvas.clientWidth || window.innerWidth;
+    var h = canvas.clientHeight || window.innerHeight - 60;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    var ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    var index = {};
+    graphNodes.forEach(function (n, i) {
+      index[n.path] = i;
+    });
+
+    ctx.strokeStyle = "rgba(150, 160, 200, 0.22)";
+    ctx.lineWidth = 1;
+    graphLinks.forEach(function (l) {
+      var a = graphNodes[index[l.source]];
+      var b = graphNodes[index[l.target]];
+      if (!a || !b) return;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    });
+
+    graphNodes.forEach(function (n) {
+      var r = 5 + Math.min(9, (n.deg || 0) * 1.5);
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = n.path === state.current ? "#b794ff" : "rgba(125, 140, 255, 0.72)";
+      ctx.fill();
+      if (n.path === state.current) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+    });
+
+    ctx.fillStyle = "rgba(220, 226, 240, 0.72)";
+    ctx.font = "11px system-ui, -apple-system, Segoe UI, sans-serif";
+    graphNodes.forEach(function (n) {
+      if (!n.deg) return;
+      var label = n.title.length > 30 ? n.title.slice(0, 28) + "…" : n.title;
+      var toLeft = n.x + 9 + ctx.measureText(label).width > w - 6;
+      ctx.textAlign = toLeft ? "right" : "left";
+      ctx.fillText(label, toLeft ? n.x - 9 : n.x + 9, n.y + 3);
+    });
+    ctx.textAlign = "left";
+  }
+
+  async function openGraph() {
+    $("graph-modal").classList.remove("hidden");
+    var graph = await ensureGraph(true);
+    graphNodes = (graph.nodes || []).map(function (n) {
+      return { path: n.path, title: n.title, deg: 0, x: 0, y: 0, vx: 0, vy: 0 };
+    });
+    graphLinks = (graph.links || []).filter(function (l) {
+      return l.source && l.target;
+    });
+    await new Promise(function (resolve) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(resolve);
+      });
+    });
+    var rect = $("graph-canvas").getBoundingClientRect();
+    var boxW = rect.width || window.innerWidth;
+    var boxH = rect.height || 500;
+    layoutForce(graphNodes, graphLinks, boxW, boxH);
+
+    if (graphNodes.length) {
+      var minX = Infinity;
+      var maxX = -Infinity;
+      var minY = Infinity;
+      var maxY = -Infinity;
+      graphNodes.forEach(function (n) {
+        minX = Math.min(minX, n.x);
+        maxX = Math.max(maxX, n.x);
+        minY = Math.min(minY, n.y);
+        maxY = Math.max(maxY, n.y);
+      });
+      var spanX = Math.max(1, maxX - minX);
+      var spanY = Math.max(1, maxY - minY);
+      var padX = 70;
+      var padY = 50;
+      var scale = Math.min((boxW - padX * 2) / spanX, (boxH - padY * 2) / spanY, 2.5);
+      if (!isFinite(scale) || scale <= 0) scale = 1;
+      graphNodes.forEach(function (n) {
+        n.x = padX + (n.x - minX) * scale + (boxW - padX * 2 - spanX * scale) / 2;
+        n.y = padY + (n.y - minY) * scale + (boxH - padY * 2 - spanY * scale) / 2;
+      });
+    }
+
+    drawGraph();
+  }
+
+  function closeGraph() {
+    $("graph-modal").classList.add("hidden");
+  }
+
   /* ---------------- вид ---------------- */
 
   function setView(mode) {
     state.view = mode;
     localStorage.setItem("notes.view.v2", mode);
+    var split = mode === "split";
     var preview = mode === "preview";
-    $("preview").classList.toggle("hidden", !preview);
+    $("workspace").classList.toggle("split", split);
+    $("preview").classList.toggle("hidden", mode === "edit");
     $("editor").classList.toggle("hidden", preview);
     $("toolbar").classList.toggle("hidden", preview || !state.current);
     $("btn-preview").classList.toggle("active", preview);
-    $("btn-preview").title = preview ? "Редактировать" : "Просмотр";
+    $("btn-split").classList.toggle("active", split);
+    $("btn-preview").title = preview ? "Редактировать" : "Чтение";
+    $("btn-split").title = split ? "Одна колонка" : "Две колонки";
     if (preview) renderPreview();
-    else highlightEditor();
+    else {
+      highlightEditor();
+      if (split) renderPreview();
+    }
   }
 
   function showEmpty() {
@@ -1145,6 +1377,37 @@
     $("btn-preview").addEventListener("click", function () {
       setView(state.view === "preview" ? "edit" : "preview");
     });
+    $("btn-split").addEventListener("click", function () {
+      setView(state.view === "split" ? "preview" : "split");
+    });
+    $("btn-graph").addEventListener("click", openGraph);
+    $("graph-close").addEventListener("click", closeGraph);
+    $("graph-canvas").addEventListener("click", function (ev) {
+      var rect = this.getBoundingClientRect();
+      var mx = ev.clientX - rect.left;
+      var my = ev.clientY - rect.top;
+      var best = null;
+      var bestD = 20 * 20;
+      graphNodes.forEach(function (n) {
+        var dx = n.x - mx;
+        var dy = n.y - my;
+        var d = dx * dx + dy * dy;
+        if (d < bestD) {
+          bestD = d;
+          best = n;
+        }
+      });
+      if (best) {
+        closeGraph();
+        openNote(best.path);
+      }
+    });
+    window.addEventListener("resize", function () {
+      if ($("graph-modal").classList.contains("hidden")) return;
+      var canvas = $("graph-canvas");
+      layoutForce(graphNodes, graphLinks, canvas.clientWidth || window.innerWidth, canvas.clientHeight || 500);
+      drawGraph();
+    });
     $("search").addEventListener("input", onSearch);
     $("editor").addEventListener("input", onEdit);
     $("editor").addEventListener("scroll", function () {
@@ -1201,6 +1464,7 @@
         closeModal();
         closeMenu();
         closeSidebar();
+        closeGraph();
       }
     });
 
@@ -1218,6 +1482,7 @@
     state.folders = data.folders || [];
     state.tags = data.tags || [];
     state.vault = data.vault || "";
+    graphCache = null;
     renderTags();
     renderTree();
   }

@@ -48,6 +48,12 @@
             <button id="btn-preview" class="icon" title="Просмотр">
               <svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" /><circle cx="12" cy="12" r="2.6" /></svg>
             </button>
+            <button id="btn-split" class="icon" title="Две колонки">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16" /></svg>
+            </button>
+            <button id="btn-graph" class="icon" title="Связи заметок">
+              <svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.2" /><circle cx="18" cy="8" r="2.2" /><circle cx="12" cy="17" r="2.2" /><path d="M8.1 8.3 10.5 15M15.8 9.5 13.6 15.3M8.2 7.2l7.6.6" /></svg>
+            </button>
             <button id="btn-save" class="icon" title="Сохранить (Ctrl+S)">
               <svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z" /><path d="M7 3v6h9" /><path d="M8 21v-6h8v6" /></svg>
             </button>
@@ -110,6 +116,15 @@
     <div id="veil"></div>
     <div id="status"></div>
     <div id="modal" class="hidden"></div>
+
+    <div id="graph-modal" class="hidden">
+      <div class="graph-head">
+        <h2>Связи заметок</h2>
+        <span class="hint">клик по кружку — открыть заметку</span>
+        <button id="graph-close" class="icon" title="Закрыть">✕</button>
+      </div>
+      <canvas id="graph-canvas"></canvas>
+    </div>
 
     <script src="md.js"></script>
     <script src="store.js"></script>
