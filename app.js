@@ -455,6 +455,7 @@
       state.dirty = false;
       localStorage.setItem("notes.last", data.path);
       $("editor").value = data.body;
+      highlightEditor();
       $("crumb").textContent = data.title;
       $("crumb").title = data.path;
       document.title = data.title + " — Andesit";
@@ -488,9 +489,60 @@
     state.dirty = true;
     setStatus("есть изменения");
     updateCounts();
+    highlightEditor();
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(saveNow, 900);
     schedulePreview();
+  }
+
+  /* ---------------- подсветка редактора ---------------- */
+
+  var HL_COLORS = { red: 1, orange: 1, yellow: 1, green: 1, blue: 1, purple: 1, gray: 1 };
+
+  function hlEsc(s) {
+    return String(s).replace(/[&<>]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c];
+    });
+  }
+
+  function hlInline(text) {
+    var s = hlEsc(text);
+    s = s.replace(/`([^`]+)`/g, '<span class="hl-code">`$1`</span>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<span class="hl-b">**$1**</span>');
+    s = s.replace(/__([^_]+)__/g, '<span class="hl-b">__$1__</span>');
+    s = s.replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<span class="hl-i">*$2*</span>');
+    s = s.replace(/(^|[\s(])_([^_\n]+)_/g, '$1<span class="hl-i">_$2_</span>');
+    s = s.replace(/~~([^~]+)~~/g, '<span class="hl-s">~~$1~~</span>');
+    s = s.replace(/==([^=\n]+)==/g, '<span class="hl-mark">==$1==</span>');
+    s = s.replace(/\{(\w+):([^}\n]*)\}/g, function (m, name, body) {
+      return HL_COLORS[name] ? '<span class="hl-' + name + '">' + body + "</span>" : m;
+    });
+    s = s.replace(/\[\[([^\]\n]+)\]\]/g, '<span class="hl-link">[[$1]]</span>');
+    return s;
+  }
+
+  function hlLine(line) {
+    var h = line.match(/^(#{1,6})(\s+)([\s\S]*)$/);
+    if (h) return '<span class="hl-h">' + h[1] + "</span>" + h[2] + hlInline(h[3]);
+    var call = line.match(/^(\s*>\s*)(\[![^\]]+\])([\s\S]*)$/);
+    if (call) {
+      return '<span class="hl-marker">' + call[1] + "</span>" + '<span class="hl-b">' + hlEsc(call[2]) + "</span>" + hlInline(call[3]);
+    }
+    var q = line.match(/^(\s*>\s?)([\s\S]*)$/);
+    if (q) return '<span class="hl-marker">' + q[1] + "</span>" + hlInline(q[2]);
+    var li = line.match(/^(\s*)([-*+]|\d+\.)(\s+)/);
+    if (li) return li[1] + '<span class="hl-marker">' + li[2] + "</span>" + li[3] + hlInline(line.slice(li[0].length));
+    return hlInline(line);
+  }
+
+  function highlightEditor() {
+    var hl = $("hl");
+    if (!hl) return;
+    var value = $("editor").value || "";
+    var html = value.split("\n").map(hlLine).join("\n");
+    hl.innerHTML = html + "\n";
+    hl.scrollTop = $("editor").scrollTop;
+    hl.scrollLeft = $("editor").scrollLeft;
   }
 
   /* ---------------- вид ---------------- */
@@ -505,6 +557,7 @@
     $("btn-preview").classList.toggle("active", preview);
     $("btn-preview").title = preview ? "Редактировать" : "Просмотр";
     if (preview) renderPreview();
+    else highlightEditor();
   }
 
   function showEmpty() {
@@ -1053,6 +1106,8 @@
     ev.preventDefault();
     var act = btn.getAttribute("data-act");
     if (act === "bold") surround("**", "**");
+    else if (act === "mark") surround("==", "==");
+    else if (act === "callout") prefixLine("> [!note] ");
     else if (act === "italic") surround("_", "_");
     else if (act === "code") surround("`", "`");
     else if (act === "h2") prefixLine("## ");
@@ -1092,6 +1147,12 @@
     });
     $("search").addEventListener("input", onSearch);
     $("editor").addEventListener("input", onEdit);
+    $("editor").addEventListener("scroll", function () {
+      var hl = $("hl");
+      if (!hl) return;
+      hl.scrollTop = $("editor").scrollTop;
+      hl.scrollLeft = $("editor").scrollLeft;
+    });
     $("editor").addEventListener("keydown", function (ev) {
       if (ev.key === "Tab") {
         ev.preventDefault();
@@ -1105,6 +1166,11 @@
     $("toolbar").addEventListener("mousedown", handleToolbar);
     $("toolbar").addEventListener("click", function (ev) {
       ev.preventDefault();
+    });
+    $("color-pick").addEventListener("change", function () {
+      var color = this.value;
+      this.value = "";
+      if (color) surround("{" + color + ":", "}");
     });
     $("modal").addEventListener("click", function (ev) {
       if (ev.target === $("modal")) closeModal();
@@ -1172,6 +1238,7 @@
             var data = await apiGet("/api/note?path=" + encodeURIComponent(state.current));
             state.props = data.props || {};
             $("editor").value = data.body;
+            highlightEditor();
             renderPreview();
             updateCounts();
             setStatus("обновлено с сервера");

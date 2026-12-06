@@ -1,5 +1,24 @@
 /* Минимальный рендер Markdown → HTML. Без зависимостей. */
 (function () {
+  var COLORS = {
+    red: 1,
+    orange: 1,
+    yellow: 1,
+    green: 1,
+    blue: 1,
+    purple: 1,
+    gray: 1
+  };
+
+  var CALLOUTS = {
+    note: "Заметка",
+    tip: "Идея",
+    info: "Инфо",
+    warning: "Внимание",
+    danger: "Опасно",
+    quote: "Цитата"
+  };
+
   function esc(s) {
     return s.replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -14,6 +33,10 @@
     s = s.replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>");
     s = s.replace(/(^|[\s(])_([^_\n]+)_/g, "$1<em>$2</em>");
     s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+    s = s.replace(/==([^=\n]+)==/g, "<mark>$1</mark>");
+    s = s.replace(/\{(\w+):([^}\n]*)\}/g, function (m, name, body) {
+      return COLORS[name] ? '<span class="c-' + name + '">' + body + "</span>" : m;
+    });
     s = s.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, function (_m, target, alias) {
       var label = alias || target;
       return '<a href="#" class="wikilink" data-target="' + target + '">' + label + "</a>";
@@ -84,7 +107,23 @@
           quote.push(lines[i].replace(/^\s*>\s?/, ""));
           i++;
         }
-        out.push("<blockquote>" + render(quote.join("\n")) + "</blockquote>");
+        var head = (quote[0] || "").match(/^\[!(\w+)\]\s*(.*)$/);
+        if (head) {
+          var kind = head[1].toLowerCase();
+          var title = head[2].trim() || CALLOUTS[kind] || head[1];
+          var body = quote.slice(1).join("\n");
+          out.push(
+            '<div class="callout callout-' +
+              (CALLOUTS[kind] ? kind : "note") +
+              '"><div class="callout-title">' +
+              inline(title) +
+              "</div>" +
+              (body.trim() ? '<div class="callout-body">' + render(body) + "</div>" : "") +
+              "</div>"
+          );
+        } else {
+          out.push("<blockquote>" + render(quote.join("\n")) + "</blockquote>");
+        }
         continue;
       }
 

@@ -62,6 +62,17 @@
           <button data-act="bold" title="Жирный"><strong>B</strong></button>
           <button data-act="italic" title="Курсив"><em>I</em></button>
           <button data-act="code" title="Код">code</button>
+          <button data-act="mark" title="Выделение (==текст==)">==</button>
+          <select id="color-pick" class="color-pick" title="Цвет текста">
+            <option value="">цвет</option>
+            <option value="red">красный</option>
+            <option value="orange">оранжевый</option>
+            <option value="yellow">жёлтый</option>
+            <option value="green">зелёный</option>
+            <option value="blue">синий</option>
+            <option value="purple">фиолетовый</option>
+            <option value="gray">серый</option>
+          </select>
           <button data-act="list" title="Список">• —</button>
           <button data-act="number" title="Нумерация">1.</button>
           <button data-act="task" title="Чек-лист">☑</button>
@@ -70,7 +81,10 @@
         </div>
 
         <div id="workspace" class="hidden">
-          <textarea id="editor" spellcheck="false" placeholder="Начните печатать…"></textarea>
+          <div class="editor-wrap">
+            <div id="hl" class="hl" aria-hidden="true"></div>
+            <textarea id="editor" spellcheck="false" placeholder="Начните печатать…"></textarea>
+          </div>
           <article id="preview" class="hidden"></article>
         </div>
 
