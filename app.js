@@ -814,6 +814,12 @@
   }
 
   function toggleSidebar() {
+    if (window.innerWidth >= 861) {
+      var collapsed = document.body.classList.toggle("sidebar-collapsed");
+      localStorage.setItem("notes.sidebar", collapsed ? "0" : "1");
+      $("btn-menu").title = collapsed ? "Показать список заметок" : "Скрыть список заметок";
+      return;
+    }
     if (document.body.classList.contains("sidebar-open")) closeSidebar();
     else openSidebar();
   }
@@ -1490,6 +1496,10 @@
   async function boot() {
     bind();
     applyTagsPanel();
+    if (localStorage.getItem("notes.sidebar") === "0" && window.innerWidth >= 861) {
+      document.body.classList.add("sidebar-collapsed");
+      $("btn-menu").title = "Показать список заметок";
+    }
     bindTree();
     setView(state.view);
     setInterval(updateSyncState, 3000);
