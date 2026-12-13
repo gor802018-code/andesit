@@ -2,7 +2,7 @@
    Пути считаются от каталога, в котором лежит service worker,
    поэтому приложение работает и в корне домена, и в подпапке (GitHub Pages). */
 const SCOPE = self.registration.scope;
-const CACHE = "andesit-shell-v7";
+const CACHE = "andesit-shell-v8";
 const SHELL = [
   "",
   "index.html",

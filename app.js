@@ -9,8 +9,7 @@
     current: null,
     props: {},
     dirty: false,
-    view: localStorage.getItem("notes.view.v2") || "preview",
-    split: localStorage.getItem("notes.split") === "1",
+    view: localStorage.getItem("notes.view.v3") || "edit",
     filterTag: null,
     query: "",
     saveTimer: null,
@@ -534,7 +533,7 @@
       state.dirty = false;
       graphCache = null;
       setStatus("сохранено в " + new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }));
-      if (state.split) renderPreview();
+      if (state.view === "preview") renderPreview();
     } catch (e) {
       setStatus("не сохранено: " + e.message, "warn");
     }
@@ -772,18 +771,19 @@
   /* ---------------- вид ---------------- */
 
   function applyLayout() {
-    $("workspace").classList.toggle("split", state.split);
-    $("preview").classList.toggle("hidden", !state.split);
-    $("editor").classList.remove("hidden");
-    $("toolbar").classList.toggle("hidden", !state.current);
-    $("btn-view").classList.toggle("active", state.split);
-    $("btn-view").title = state.split ? "Скрыть просмотр" : "Показать просмотр";
-    if (state.split) renderPreview();
+    var preview = state.view === "preview";
+    $("workspace").classList.remove("split");
+    $("preview").classList.toggle("hidden", !preview);
+    $("editor").classList.toggle("hidden", preview);
+    $("toolbar").classList.toggle("hidden", preview || !state.current);
+    $("btn-view").classList.toggle("active", preview);
+    $("btn-view").title = preview ? "Редактировать" : "Просмотр";
+    if (preview) renderPreview();
   }
 
-  function toggleSplit() {
-    state.split = !state.split;
-    localStorage.setItem("notes.split", state.split ? "1" : "0");
+  function toggleView() {
+    state.view = state.view === "preview" ? "edit" : "preview";
+    localStorage.setItem("notes.view.v3", state.view);
     applyLayout();
   }
 
@@ -1399,7 +1399,7 @@
       renderTags();
       renderTree();
     });
-    $("btn-view").addEventListener("click", toggleSplit);
+    $("btn-view").addEventListener("click", toggleView);
     $("btn-graph").addEventListener("click", openGraph);
     $("graph-close").addEventListener("click", closeGraph);
     $("graph-canvas").addEventListener("click", function (ev) {
@@ -1476,7 +1476,7 @@
         saveNow();
       } else if (mod && key === "e") {
         ev.preventDefault();
-        toggleSplit();
+        toggleView();
       } else if (mod && key === "n") {
         ev.preventDefault();
         askNewNote(currentDir());
