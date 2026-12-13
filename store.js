@@ -27,9 +27,32 @@
   var syncTimer = null;
   var dbPromise = null;
 
+  function nativeBridge() {
+    return window.AndesitNative || null;
+  }
+
   function cfg() {
+    var raw = localStorage.getItem(CFG_KEY);
+    if (!raw) {
+      var nb = nativeBridge();
+      if (nb) {
+        try {
+          raw = nb.read() || null;
+        } catch (e) {
+          raw = null;
+        }
+        if (raw) {
+          try {
+            localStorage.setItem(CFG_KEY, raw);
+          } catch (e) {
+            /* localStorage недоступен — читаем каждый раз через мост */
+          }
+        }
+      }
+    }
+    if (!raw) return null;
     try {
-      return JSON.parse(localStorage.getItem(CFG_KEY) || "null");
+      return JSON.parse(raw);
     } catch (e) {
       return null;
     }
@@ -733,12 +756,28 @@
           token: String(token).trim()
         })
       );
+      var nb = nativeBridge();
+      if (nb) {
+        try {
+          nb.write(localStorage.getItem(CFG_KEY));
+        } catch (e) {
+          /* мост недоступен */
+        }
+      }
       loaded = false;
       loading = null;
       rows = {};
     },
     disable: function () {
       localStorage.removeItem(CFG_KEY);
+      var nb = nativeBridge();
+      if (nb) {
+        try {
+          nb.clear();
+        } catch (e) {
+          /* мост недоступен */
+        }
+      }
       loaded = false;
       loading = null;
       rows = {};
