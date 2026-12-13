@@ -50,8 +50,7 @@ button {
 }
 
 #app {
-  display: grid;
-  grid-template-columns: 292px minmax(0, 1fr);
+  display: flex;
   height: 100dvh;
 }
 
@@ -61,15 +60,29 @@ button {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  width: var(--side-w, 292px);
+  flex: 0 0 auto;
   background: var(--panel);
   border-right: 1px solid var(--line);
 }
 
-@media (min-width: 861px) {
-  body.sidebar-collapsed #app {
-    grid-template-columns: minmax(0, 1fr);
-  }
+#side-resizer {
+  flex: 0 0 6px;
+  cursor: col-resize;
+  background: transparent;
+}
 
+#side-resizer:hover,
+body.resizing #side-resizer {
+  background: rgba(125, 140, 255, 0.28);
+}
+
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+@media (min-width: 861px) {
   body.sidebar-collapsed #sidebar {
     display: none;
   }
@@ -359,6 +372,7 @@ mark {
 #main {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   background: var(--bg);
@@ -604,14 +618,17 @@ mark {
   outline: none;
   resize: none;
   background: transparent;
-  color: transparent;
+  color: #dfe3ea;
   caret-color: #dfe3ea;
   font: 15.5px/1.72 "JetBrains Mono", "Cascadia Mono", Consolas, "SF Mono", monospace;
   tab-size: 2;
-  position: absolute;
-  inset: 0;
-  z-index: 1;
   overflow-y: auto;
+  position: relative;
+  z-index: 1;
+}
+
+#hl {
+  display: none;
 }
 
 #editor::placeholder {

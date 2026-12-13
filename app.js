@@ -10,6 +10,7 @@
     props: {},
     dirty: false,
     view: localStorage.getItem("notes.view.v2") || "preview",
+    split: localStorage.getItem("notes.split") === "1",
     filterTag: null,
     query: "",
     saveTimer: null,
@@ -509,7 +510,6 @@
       state.dirty = false;
       localStorage.setItem("notes.last", data.path);
       $("editor").value = data.body;
-      highlightEditor();
       $("crumb").textContent = data.title;
       $("crumb").title = data.path;
       document.title = data.title + " — Andesit";
@@ -518,7 +518,7 @@
       renderTree();
       $("empty").classList.add("hidden");
       $("workspace").classList.remove("hidden");
-      $("toolbar").classList.toggle("hidden", state.view === "preview");
+      applyLayout();
       setStatus("открыто");
       if (window.innerWidth < 860) closeSidebar();
     } catch (e) {
@@ -534,7 +534,7 @@
       state.dirty = false;
       graphCache = null;
       setStatus("сохранено в " + new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }));
-      if (state.view === "preview") renderPreview();
+      if (state.split) renderPreview();
     } catch (e) {
       setStatus("не сохранено: " + e.message, "warn");
     }
@@ -544,7 +544,6 @@
     state.dirty = true;
     setStatus("есть изменения");
     updateCounts();
-    highlightEditor();
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(saveNow, 900);
     schedulePreview();
@@ -772,24 +771,20 @@
 
   /* ---------------- вид ---------------- */
 
-  function setView(mode) {
-    state.view = mode;
-    localStorage.setItem("notes.view.v2", mode);
-    var split = mode === "split";
-    var preview = mode === "preview";
-    $("workspace").classList.toggle("split", split);
-    $("preview").classList.toggle("hidden", mode === "edit");
-    $("editor").classList.toggle("hidden", preview);
-    $("toolbar").classList.toggle("hidden", preview || !state.current);
-    $("btn-preview").classList.toggle("active", preview);
-    $("btn-split").classList.toggle("active", split);
-    $("btn-preview").title = preview ? "Редактировать" : "Чтение";
-    $("btn-split").title = split ? "Одна колонка" : "Две колонки";
-    if (preview) renderPreview();
-    else {
-      highlightEditor();
-      if (split) renderPreview();
-    }
+  function applyLayout() {
+    $("workspace").classList.toggle("split", state.split);
+    $("preview").classList.toggle("hidden", !state.split);
+    $("editor").classList.remove("hidden");
+    $("toolbar").classList.toggle("hidden", !state.current);
+    $("btn-view").classList.toggle("active", state.split);
+    $("btn-view").title = state.split ? "Скрыть просмотр" : "Показать просмотр";
+    if (state.split) renderPreview();
+  }
+
+  function toggleSplit() {
+    state.split = !state.split;
+    localStorage.setItem("notes.split", state.split ? "1" : "0");
+    applyLayout();
   }
 
   function showEmpty() {
@@ -1372,6 +1367,30 @@
       noteMenu(state.current, rect.right - 220, rect.bottom + 4);
     });
     $("btn-menu").addEventListener("click", toggleSidebar);
+    $("side-resizer").addEventListener("mousedown", function (ev) {
+      ev.preventDefault();
+      document.body.classList.add("resizing");
+      var startX = ev.clientX;
+      var startW = $("sidebar").getBoundingClientRect().width;
+      function move(e) {
+        var w = Math.max(180, Math.min(560, startW + e.clientX - startX));
+        document.documentElement.style.setProperty("--side-w", w + "px");
+      }
+      function up() {
+        document.body.classList.remove("resizing");
+        window.removeEventListener("mousemove", move);
+        window.removeEventListener("mouseup", up);
+        var w = Math.round($("sidebar").getBoundingClientRect().width);
+        localStorage.setItem("notes.side-w", String(w));
+      }
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", up);
+    });
+    $("side-resizer").addEventListener("dblclick", function () {
+      var collapsed = document.body.classList.toggle("sidebar-collapsed");
+      localStorage.setItem("notes.sidebar", collapsed ? "0" : "1");
+      $("btn-menu").title = collapsed ? "Показать список заметок" : "Скрыть список заметок";
+    });
     $("btn-tags").addEventListener("click", function () {
       setTagsPanel(!tagsPanelOpen());
     });
@@ -1380,12 +1399,7 @@
       renderTags();
       renderTree();
     });
-    $("btn-preview").addEventListener("click", function () {
-      setView(state.view === "preview" ? "edit" : "preview");
-    });
-    $("btn-split").addEventListener("click", function () {
-      setView(state.view === "split" ? "preview" : "split");
-    });
+    $("btn-view").addEventListener("click", toggleSplit);
     $("btn-graph").addEventListener("click", openGraph);
     $("graph-close").addEventListener("click", closeGraph);
     $("graph-canvas").addEventListener("click", function (ev) {
@@ -1462,7 +1476,7 @@
         saveNow();
       } else if (mod && key === "e") {
         ev.preventDefault();
-        setView(state.view === "preview" ? "edit" : "preview");
+        toggleSplit();
       } else if (mod && key === "n") {
         ev.preventDefault();
         askNewNote(currentDir());
@@ -1496,12 +1510,16 @@
   async function boot() {
     bind();
     applyTagsPanel();
+    var sideW = localStorage.getItem("notes.side-w");
+    if (sideW) {
+      document.documentElement.style.setProperty("--side-w", sideW + "px");
+    }
     if (localStorage.getItem("notes.sidebar") === "0" && window.innerWidth >= 861) {
       document.body.classList.add("sidebar-collapsed");
       $("btn-menu").title = "Показать список заметок";
     }
     bindTree();
-    setView(state.view);
+    applyLayout();
     setInterval(updateSyncState, 3000);
     window.addEventListener("online", updateSyncState);
     window.addEventListener("offline", updateSyncState);
@@ -1513,7 +1531,6 @@
             var data = await apiGet("/api/note?path=" + encodeURIComponent(state.current));
             state.props = data.props || {};
             $("editor").value = data.body;
-            highlightEditor();
             renderPreview();
             updateCounts();
             setStatus("обновлено с сервера");
