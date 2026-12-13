@@ -1252,9 +1252,9 @@ mark {
 }
 
 .dots {
-  opacity: 0;
-  width: 22px;
-  height: 22px;
+  opacity: 0.45;
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
   color: var(--muted);
   flex: none;

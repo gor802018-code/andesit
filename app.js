@@ -1314,6 +1314,10 @@
     });
 
     tree.addEventListener("dragstart", function (ev) {
+      if (ev.target.closest(".dots")) {
+        ev.preventDefault();
+        return;
+      }
       var row = ev.target.closest(".note-row");
       if (!row) return;
       state.dragPath = row.getAttribute("data-path");
@@ -1413,7 +1417,8 @@
       askNewFolder(currentDir());
     });
     $("btn-save").addEventListener("click", saveNow);
-    $("btn-more").addEventListener("click", function () {
+    $("btn-more").addEventListener("click", function (ev) {
+      ev.stopPropagation();
       if (!state.current) return;
       var rect = $("btn-more").getBoundingClientRect();
       noteMenu(state.current, rect.right - 220, rect.bottom + 4);
