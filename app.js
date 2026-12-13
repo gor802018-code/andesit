@@ -774,7 +774,8 @@
     var preview = state.view === "preview";
     $("workspace").classList.remove("split");
     $("preview").classList.toggle("hidden", !preview);
-    $("editor").classList.toggle("hidden", preview);
+    document.querySelector(".editor-wrap").classList.toggle("hidden", preview);
+    $("editor").classList.remove("hidden");
     $("toolbar").classList.toggle("hidden", preview || !state.current);
     $("btn-view").classList.toggle("active", preview);
     $("btn-view").title = preview ? "Редактировать" : "Просмотр";
