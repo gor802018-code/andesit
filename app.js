@@ -116,7 +116,7 @@
 
   function isOpen(dir) {
     var map = openMap();
-    return dir in map ? !!map[dir] : true;
+    return dir in map ? !!map[dir] : false;
   }
 
   function setOpen(dir, value) {
@@ -970,6 +970,51 @@
     });
   }
 
+  async function askProps(path) {
+    var data;
+    try {
+      data = await apiGet("/api/note?path=" + encodeURIComponent(path));
+    } catch (e) {
+      setStatus(e.message, "warn");
+      return;
+    }
+    var p = data.props || {};
+    openModal({
+      title: "Свойства заметки",
+      text: "Пустые поля удаляются из шапки. Теги — через запятую.",
+      fields: [
+        { name: "number", label: "Номер", type: "text", value: p.number || "" },
+        { name: "topic", label: "Тема", type: "text", value: p.topic || "" },
+        { name: "date", label: "Дата (ГГГГ-ММ-ДД)", type: "text", value: p.date || "" },
+        { name: "status", label: "Статус", type: "text", value: p.status || "" },
+        {
+          name: "tags",
+          label: "Теги через запятую",
+          type: "text",
+          value: (p.tags || []).join(", ")
+        }
+      ],
+      submitLabel: "Сохранить",
+      onSubmit: async function (v) {
+        var props = {};
+        if (v.number.trim()) props.number = v.number.trim();
+        if (v.topic.trim()) props.topic = v.topic.trim();
+        if (v.date.trim()) props.date = v.date.trim();
+        if (v.status.trim()) props.status = v.status.trim();
+        props.tags = String(v.tags || "")
+          .split(",")
+          .map(function (t) {
+            return t.trim();
+          })
+          .filter(Boolean);
+        await apiPost("/api/props", { path: path, props: props });
+        await refresh();
+        if (state.current === path) await openNote(path);
+        setStatus("свойства сохранены");
+      }
+    });
+  }
+
   function askRenameNote(path) {
     var title = path.split("/").pop().replace(/\.md$/, "");
     openModal({
@@ -1153,6 +1198,12 @@
           label: "Открыть",
           run: function () {
             openNote(path);
+          }
+        },
+        {
+          label: "Свойства…",
+          run: function () {
+            askProps(path);
           }
         },
         {
@@ -1511,6 +1562,7 @@
   async function boot() {
     bind();
     applyTagsPanel();
+    localStorage.removeItem("notes.tree");
     var sideW = localStorage.getItem("notes.side-w");
     if (sideW) {
       document.documentElement.style.setProperty("--side-w", sideW + "px");
